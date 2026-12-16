@@ -1,0 +1,80 @@
+name: Auto Unzip
+
+on:
+  push:
+    paths:
+      - 'project.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract and Update Project
+        run: |
+          set -euo pipefail
+
+          echo "Checking repository location..."
+          pwd
+          ls -lah
+
+          if [ ! -f "project.zip" ]; then
+            echo "ERROR: project.zip not found in repository root!"
+            exit 1
+          fi
+
+          echo "Checking ZIP file..."
+          unzip -t project.zip
+
+          mkdir -p "$RUNNER_TEMP/site"
+
+          echo "Extracting project..."
+
+          python3 - <<'PY'
+          import os
+          from pathlib import PurePosixPath
+          from zipfile import ZipFile
+
+          with ZipFile("project.zip") as archive:
+              for item in archive.infolist():
+                  path = PurePosixPath(item.filename)
+
+                  if path.is_absolute() or ".." in path.parts:
+                      raise SystemExit(
+                          "ERROR: Unsafe ZIP path: " + item.filename
+                      )
+
+              archive.extractall(
+                  os.path.join(os.environ["RUNNER_TEMP"], "site")
+              )
+          PY
+
+          echo "Updating project files..."
+
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            "$RUNNER_TEMP/site/" ./
+
+          echo "Removing uploaded ZIP..."
+          rm -f project.zip
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Updated project via Auto Unzip"
+            git push
+          else
+            echo "No changes detected."
+          fi
+
+          echo "Auto Unzip completed successfully!"
